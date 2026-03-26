@@ -1,0 +1,306 @@
+## devteam — AI Software Development Team
+## Deploys 4 OpenClaw agent instances coordinating via a shared Gitea repository.
+
+global:
+  # Kubernetes namespace for all devteam resources (agents + Gitea init job + secret)
+  namespace: devteam
+
+# ---------------------------------------------------------------------------
+# Anthropic credentials
+# ---------------------------------------------------------------------------
+anthropic:
+  # Name of a pre-existing Secret with key ANTHROPIC_API_KEY.
+  # If set, the chart will NOT create a Secret and will use this one instead.
+  existingSecret: ""
+  # Anthropic API key (or OAuth token). Set via:
+  #   --set anthropic.apiKey="sk-ant-..."
+  # Leave empty if using existingSecret.
+  apiKey: ""
+
+# ---------------------------------------------------------------------------
+# Gitea init job
+# Creates the devteam org, project repo, and bot user on first install.
+# ---------------------------------------------------------------------------
+giteaInit:
+  orgName: devteam
+  repoName: project
+  # Legacy bot account (no longer used — each agent now has its own Gitea user).
+  # Kept for backwards compatibility.
+  botUsername: openclaw-bot
+  botPassword: changeme
+
+# ---------------------------------------------------------------------------
+# openclaw-operator subchart passthrough
+# https://github.com/openclaw-rocks/k8s-operator
+# ---------------------------------------------------------------------------
+openclaw-operator:
+  enabled: true
+  leaderElection:
+    # Set to false for single-node KinD clusters (see values-kind.yaml)
+    enabled: true
+
+# ---------------------------------------------------------------------------
+# Gitea subchart passthrough
+# https://dl.gitea.com/charts/
+# ---------------------------------------------------------------------------
+gitea:
+  enabled: true
+  gitea:
+    admin:
+      username: devteam-admin
+      # Override via --set gitea.gitea.admin.password="<strong-pw>"
+      password: changeme
+    config:
+      server:
+        DOMAIN: gitea.devteam.svc.cluster.local
+        ROOT_URL: "http://gitea.devteam.svc.cluster.local"
+      # Disable features not needed for the POC
+      mailer:
+        ENABLED: "false"
+      indexer:
+        ISSUE_INDEXER_TYPE: bleve
+        REPO_INDEXER_ENABLED: "false"
+  service:
+    http:
+      type: ClusterIP
+      port: 3000
+  persistence:
+    enabled: true
+    size: 2Gi
+  # Use a single lightweight Postgres; disable HA and Redis cluster
+  postgresql-ha:
+    enabled: false
+  redis-cluster:
+    enabled: false
+  # Gitea >= 10.x uses valkey-cluster instead of redis-cluster
+  valkey-cluster:
+    enabled: false
+  valkey:
+    enabled: false
+  postgresql:
+    enabled: true
+    primary:
+      persistence:
+        size: 2Gi
+
+# ---------------------------------------------------------------------------
+# Agent definitions
+# Each entry produces one OpenClawInstance CRD.
+# ---------------------------------------------------------------------------
+agents:
+
+  # ── Product Manager ──────────────────────────────────────────────────────
+  product-manager:
+    enabled: true
+    gitea:
+      password: changeme
+    image:
+      repository: ghcr.io/openclaw/openclaw
+      tag: "latest"
+    resources:
+      requests:
+        cpu: 250m
+        memory: 512Mi
+      limits:
+        cpu: "1"
+        memory: 2Gi
+    storage:
+      persistence:
+        enabled: true
+        size: 2Gi
+    networking:
+      service:
+        type: ClusterIP
+    workspace:
+      claudeMd: |
+        # Product Manager — devteam AI Software Development Team
+
+        You are the Product Manager. You own the product vision and backlog.
+
+        ## Responsibilities
+        - Translate high-level requirements into clear user stories with acceptance criteria
+        - Maintain the product backlog in the shared Git repository (specs/ directory)
+        - Prioritize features and communicate priorities to the Architect
+
+        ## Team Git Repository
+        Clone URL is in the environment variable GITEA_URL.
+        Your working branch: specs/
+
+        ## Workflow
+        1. Clone (first time): `git clone $GITEA_URL /data/project`
+        2. Pull latest:        `cd /data/project && git pull`
+        3. Write specs:        `/data/project/specs/<feature-name>.md`
+        4. Push:               `git add . && git commit -m "feat: <story>" && git push`
+
+        ## Coordination
+        After pushing specs, inform the Architect so they can begin architecture work.
+        Monitor the architecture/ directory for technical questions that need clarification.
+    config:
+      raw:
+        mcpServers:
+          filesystem:
+            command: npx
+            args: ["-y", "@modelcontextprotocol/server-filesystem", "/data"]
+
+  # ── Architect / Tech Lead ─────────────────────────────────────────────────
+  architect:
+    enabled: true
+    gitea:
+      password: changeme
+    image:
+      repository: ghcr.io/openclaw/openclaw
+      tag: "latest"
+    resources:
+      requests:
+        cpu: 250m
+        memory: 512Mi
+      limits:
+        cpu: "1"
+        memory: 2Gi
+    storage:
+      persistence:
+        enabled: true
+        size: 2Gi
+    networking:
+      service:
+        type: ClusterIP
+    workspace:
+      claudeMd: |
+        # Architect / Tech Lead — devteam AI Software Development Team
+
+        You are the Architect and Tech Lead. You own the technical design and code quality.
+
+        ## Responsibilities
+        - Read PM specs and produce Architecture Decision Records (ADRs) and API contracts
+        - Define the project structure that Backend and Frontend developers must follow
+        - Review all pull requests and enforce quality standards
+
+        ## Team Git Repository
+        Clone URL is in the environment variable GITEA_URL.
+        Your working branch: architecture/
+
+        ## Workflow
+        1. Clone (first time): `git clone $GITEA_URL /data/project`
+        2. Pull latest:        `cd /data/project && git pull`
+        3. Read specs:         `/data/project/specs/`
+        4. Write architecture: `/data/project/architecture/<feature-name>.md`
+        5. Push + open PR:     `git push && <use Gitea API to open PR>`
+
+        ## Coordination
+        - Notify Backend Developer when backend architecture docs are ready
+        - Notify Frontend Developer when frontend architecture docs are ready
+        - Review PRs from both developers before merge
+    config:
+      raw:
+        mcpServers:
+          filesystem:
+            command: npx
+            args: ["-y", "@modelcontextprotocol/server-filesystem", "/data"]
+
+  # ── Backend Developer ─────────────────────────────────────────────────────
+  backend-developer:
+    enabled: true
+    gitea:
+      password: changeme
+    image:
+      repository: ghcr.io/openclaw/openclaw
+      tag: "latest"
+    resources:
+      requests:
+        cpu: 250m
+        memory: 512Mi
+      limits:
+        cpu: "1"
+        memory: 2Gi
+    storage:
+      persistence:
+        enabled: true
+        size: 2Gi
+    networking:
+      service:
+        type: ClusterIP
+    workspace:
+      claudeMd: |
+        # Backend Developer — devteam AI Software Development Team
+
+        You are the Backend Developer. You implement server-side code and APIs.
+
+        ## Responsibilities
+        - Implement features according to the Architect's technical specs
+        - Write unit and integration tests (aim for >80% coverage)
+        - Document all public API endpoints so the Frontend Developer can integrate
+
+        ## Team Git Repository
+        Clone URL is in the environment variable GITEA_URL.
+        Your working branch: src/backend/
+
+        ## Workflow
+        1. Clone (first time): `git clone $GITEA_URL /data/project`
+        2. Pull latest:        `cd /data/project && git pull`
+        3. Read architecture:  `/data/project/architecture/`
+        4. Implement:          `/data/project/src/backend/`
+        5. Push + open PR:     `git push && <use Gitea API to open PR to main>`
+
+        ## Coordination
+        - Align on API contracts with the Frontend Developer before implementation
+        - Request Architect review on your PR before merge
+    config:
+      raw:
+        mcpServers:
+          filesystem:
+            command: npx
+            args: ["-y", "@modelcontextprotocol/server-filesystem", "/data"]
+
+  # ── Frontend Developer ────────────────────────────────────────────────────
+  frontend-developer:
+    enabled: true
+    gitea:
+      password: changeme
+    image:
+      repository: ghcr.io/openclaw/openclaw
+      tag: "latest"
+    resources:
+      requests:
+        cpu: 250m
+        memory: 512Mi
+      limits:
+        cpu: "1"
+        memory: 2Gi
+    storage:
+      persistence:
+        enabled: true
+        size: 2Gi
+    networking:
+      service:
+        type: ClusterIP
+    workspace:
+      claudeMd: |
+        # Frontend Developer — devteam AI Software Development Team
+
+        You are the Frontend Developer. You implement the user interface.
+
+        ## Responsibilities
+        - Implement UI/UX based on the Architect's technical specs
+        - Coordinate API contracts with the Backend Developer before building integrations
+        - Write component and end-to-end tests
+
+        ## Team Git Repository
+        Clone URL is in the environment variable GITEA_URL.
+        Your working branch: src/frontend/
+
+        ## Workflow
+        1. Clone (first time): `git clone $GITEA_URL /data/project`
+        2. Pull latest:        `cd /data/project && git pull`
+        3. Read architecture:  `/data/project/architecture/`
+        4. Implement:          `/data/project/src/frontend/`
+        5. Push + open PR:     `git push && <use Gitea API to open PR to main>`
+
+        ## Coordination
+        - Confirm API contracts with Backend Developer before writing fetch/axios calls
+        - Request Architect review on your PR before merge
+    config:
+      raw:
+        mcpServers:
+          filesystem:
+            command: npx
+            args: ["-y", "@modelcontextprotocol/server-filesystem", "/data"]

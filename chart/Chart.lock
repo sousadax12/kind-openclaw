@@ -1,0 +1,9 @@
+dependencies:
+- name: openclaw-operator
+  repository: oci://ghcr.io/openclaw-rocks/charts
+  version: 0.24.0
+- name: gitea
+  repository: https://dl.gitea.com/charts/
+  version: 12.5.0
+digest: sha256:7a46e8b45f7506ee49d6f742f65f192a1899ff60d5375cf5ecfdaa10ae57f667
+generated: "2026-03-25T16:33:01.708474839-07:00"

@@ -1,0 +1,167 @@
+{{- if .Values.gitea.enabled }}
+---
+# One-shot post-install Job that bootstraps the Gitea instance:
+#   1. Waits for Gitea HTTP to be ready
+#   2. Creates the devteam organisation
+#   3. Creates the project repository (with an initial README so it's not bare)
+#   4. For each agent: creates a Gitea user, generates a personal access token,
+#      and patches the agent's dedicated Secret with that token.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Release.Name }}-gitea-init
+  namespace: {{ include "devteam.namespace" . }}
+  labels:
+    {{- include "devteam.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gitea-init
+  annotations:
+    # Run once after install; re-runs on helm upgrade (idempotent script)
+    "helm.sh/hook": post-install
+    "helm.sh/hook-weight": "0"
+    "helm.sh/hook-delete-policy": hook-succeeded
+spec:
+  ttlSecondsAfterFinished: 600
+  backoffLimit: 5
+  template:
+    metadata:
+      labels:
+        {{- include "devteam.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: gitea-init
+    spec:
+      restartPolicy: OnFailure
+      serviceAccountName: {{ .Release.Name }}-gitea-init
+      containers:
+        - name: init
+          image: bitnami/kubectl:latest
+          command: ["/bin/bash", "-c"]
+          args:
+            - |
+              set -euo pipefail
+
+              GITEA_BASE="http://{{ .Release.Name }}-gitea.{{ include "devteam.namespace" . }}.svc.cluster.local"
+              ADMIN_USER="{{ .Values.gitea.gitea.admin.username }}"
+              ADMIN_PASS="{{ .Values.gitea.gitea.admin.password }}"
+              ORG="{{ .Values.giteaInit.orgName }}"
+              REPO="{{ .Values.giteaInit.repoName }}"
+              NAMESPACE="{{ include "devteam.namespace" . }}"
+
+              # ── 1. Wait for Gitea ──────────────────────────────────────────────
+              echo "[init] Waiting for Gitea to be ready..."
+              until curl -sf "$GITEA_BASE/api/v1/version" > /dev/null; do
+                echo "[init] Gitea not ready yet, retrying in 5s..."
+                sleep 5
+              done
+              echo "[init] Gitea is ready."
+
+              AUTH="-u ${ADMIN_USER}:${ADMIN_PASS}"
+
+              # ── 2. Create organisation ─────────────────────────────────────────
+              echo "[init] Creating organisation '${ORG}'..."
+              curl -sf $AUTH \
+                -X POST "$GITEA_BASE/api/v1/orgs" \
+                -H "Content-Type: application/json" \
+                -d "{\"username\":\"${ORG}\",\"visibility\":\"private\"}" \
+                || echo "[init] Organisation may already exist — continuing."
+
+              # ── 3. Create repository ───────────────────────────────────────────
+              echo "[init] Creating repository '${ORG}/${REPO}'..."
+              curl -sf $AUTH \
+                -X POST "$GITEA_BASE/api/v1/orgs/${ORG}/repos" \
+                -H "Content-Type: application/json" \
+                -d "{\"name\":\"${REPO}\",\"private\":false,\"auto_init\":true,\"default_branch\":\"main\"}" \
+                || echo "[init] Repository may already exist — continuing."
+
+              # ── 4. Create per-agent users and tokens ───────────────────────────
+              {{- range $agentKey, $agent := .Values.agents }}
+              {{- if $agent.enabled }}
+
+              AGENT_USER="agent-{{ $agentKey }}"
+              AGENT_PASS="{{ $agent.gitea.password }}"
+              AGENT_SECRET="{{ include "devteam.agentSecretName" (dict "Root" $ "Key" $agentKey) }}"
+
+              echo "[init] Creating user '${AGENT_USER}'..."
+              curl -sf $AUTH \
+                -X POST "$GITEA_BASE/api/v1/admin/users" \
+                -H "Content-Type: application/json" \
+                -d "{\"username\":\"${AGENT_USER}\",\"password\":\"${AGENT_PASS}\",\"email\":\"${AGENT_USER}@devteam.local\",\"must_change_password\":false,\"login_name\":\"${AGENT_USER}\",\"source_id\":0}" \
+                || echo "[init] User '${AGENT_USER}' may already exist — continuing."
+
+              curl -sf $AUTH \
+                -X PUT "$GITEA_BASE/api/v1/orgs/${ORG}/members/${AGENT_USER}" \
+                || true
+
+              echo "[init] Generating access token for '${AGENT_USER}'..."
+              AGENT_TOKEN=$(curl -sf -u "${AGENT_USER}:${AGENT_PASS}" \
+                -X POST "$GITEA_BASE/api/v1/users/${AGENT_USER}/tokens" \
+                -H "Content-Type: application/json" \
+                -d '{"name":"openclaw-agent-token"}' | jq -r '.sha1')
+
+              if [ -z "$AGENT_TOKEN" ] || [ "$AGENT_TOKEN" = "null" ]; then
+                echo "[init] WARNING: Could not generate token for '${AGENT_USER}'."
+                AGENT_TOKEN=""
+              else
+                echo "[init] Token generated for '${AGENT_USER}'."
+              fi
+
+              echo "[init] Patching Secret '${AGENT_SECRET}' with GITEA_TOKEN..."
+              kubectl patch secret "${AGENT_SECRET}" \
+                -n "${NAMESPACE}" \
+                --type=json \
+                -p="[{\"op\":\"replace\",\"path\":\"/data/GITEA_TOKEN\",\"value\":\"$(echo -n "${AGENT_TOKEN}" | base64 -w 0)\"}]"
+              {{- end }}
+              {{- end }}
+
+              echo "[init] Done. All agent users are configured."
+          env:
+            - name: HOME
+              value: /tmp
+---
+# ServiceAccount + RBAC so the init job can patch the per-agent Secrets
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ .Release.Name }}-gitea-init
+  namespace: {{ include "devteam.namespace" . }}
+  labels:
+    {{- include "devteam.labels" . | nindent 4 }}
+  annotations:
+    "helm.sh/hook": post-install
+    "helm.sh/hook-weight": "-1"
+    "helm.sh/hook-delete-policy": hook-succeeded
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ .Release.Name }}-gitea-init
+  namespace: {{ include "devteam.namespace" . }}
+  labels:
+    {{- include "devteam.labels" . | nindent 4 }}
+  annotations:
+    "helm.sh/hook": post-install
+    "helm.sh/hook-weight": "-1"
+    "helm.sh/hook-delete-policy": hook-succeeded
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ .Release.Name }}-gitea-init
+  namespace: {{ include "devteam.namespace" . }}
+  labels:
+    {{- include "devteam.labels" . | nindent 4 }}
+  annotations:
+    "helm.sh/hook": post-install
+    "helm.sh/hook-weight": "-1"
+    "helm.sh/hook-delete-policy": hook-succeeded
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ .Release.Name }}-gitea-init
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Release.Name }}-gitea-init
+    namespace: {{ include "devteam.namespace" . }}
+{{- end }}

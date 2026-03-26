@@ -1,0 +1,90 @@
+╔══════════════════════════════════════════════════════════════════════╗
+║         devteam — AI Software Development Team                      ║
+╚══════════════════════════════════════════════════════════════════════╝
+
+Release : {{ .Release.Name }}
+Namespace: {{ include "devteam.namespace" . }}
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  1. CHECK STATUS
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  # All pods (agents + Gitea + operator)
+  kubectl get pods -n {{ include "devteam.namespace" . }}
+
+  # All OpenClaw agent instances
+  kubectl get openclawinstances -n {{ include "devteam.namespace" . }}
+
+  # Gitea init job (should reach Completed)
+  kubectl get job {{ .Release.Name }}-gitea-init -n {{ include "devteam.namespace" . }}
+  kubectl logs job/{{ .Release.Name }}-gitea-init -n {{ include "devteam.namespace" . }}
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  2. ACCESS GITEA — Team Repository
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  kubectl port-forward svc/{{ .Release.Name }}-gitea 3000:3000 \
+    -n {{ include "devteam.namespace" . }}
+
+  → http://localhost:3000
+  → Login: devteam-admin / <your-gitea-admin-password>
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  3. CHAT WITH AGENTS (OpenClaw Canvas)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  Each agent exposes a live canvas UI on its Service. Port-forward to chat:
+
+  # Product Manager  → http://localhost:8081
+  kubectl port-forward svc/{{ .Release.Name }}-product-manager 8081:3000 \
+    -n {{ include "devteam.namespace" . }}
+
+  # Architect        → http://localhost:8082
+  kubectl port-forward svc/{{ .Release.Name }}-architect 8082:3000 \
+    -n {{ include "devteam.namespace" . }}
+
+  # Backend Dev      → http://localhost:8083
+  kubectl port-forward svc/{{ .Release.Name }}-backend-developer 8083:3000 \
+    -n {{ include "devteam.namespace" . }}
+
+  # Frontend Dev     → http://localhost:8084
+  kubectl port-forward svc/{{ .Release.Name }}-frontend-developer 8084:3000 \
+    -n {{ include "devteam.namespace" . }}
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  4. AGENT LOGS
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  kubectl logs -l devteam.io/role=product-manager \
+    -n {{ include "devteam.namespace" . }} --follow
+
+  kubectl logs -l devteam.io/role=architect \
+    -n {{ include "devteam.namespace" . }} --follow
+
+  kubectl logs -l devteam.io/role=backend-developer \
+    -n {{ include "devteam.namespace" . }} --follow
+
+  kubectl logs -l devteam.io/role=frontend-developer \
+    -n {{ include "devteam.namespace" . }} --follow
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  5. SUGGESTED FIRST TASK
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  1. Port-forward to Product Manager (port 8081) and describe your feature.
+  2. The PM writes specs → commits to specs/ in Gitea.
+  3. Port-forward to Architect (port 8082) and ask it to review the specs.
+  4. Watch the Gitea repo at http://localhost:3000 as the team collaborates.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  ⚠  IMPORTANT — Anthropic API key
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+{{- if not .Values.anthropic.apiKey }}
+
+  No Anthropic API key was provided. Agents will NOT work until you set one:
+
+  helm upgrade {{ .Release.Name }} ./chart \
+    -f chart/values-kind.yaml \
+    --reuse-values \
+    --set anthropic.apiKey="sk-ant-..."
+{{- end }}

@@ -1,0 +1,28 @@
+## KinD overrides — single-node cluster adjustments
+## Usage: helm install devteam ./chart -f chart/values-kind.yaml ...
+
+# Disable leader election — not needed on a single-node KinD cluster
+openclaw-operator:
+  leaderElection:
+    enabled: false
+
+# Expose agent canvases as NodePort so you can access them without port-forward.
+# KinD maps NodePort services to localhost automatically when configured with extraPortMappings.
+# If not using extraPortMappings, fall back to kubectl port-forward (see NOTES.txt).
+agents:
+  product-manager:
+    networking:
+      service:
+        type: NodePort
+  architect:
+    networking:
+      service:
+        type: NodePort
+  backend-developer:
+    networking:
+      service:
+        type: NodePort
+  frontend-developer:
+    networking:
+      service:
+        type: NodePort

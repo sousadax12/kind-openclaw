@@ -1,0 +1,70 @@
+{{- range $agentKey, $agent := .Values.agents }}
+{{- if $agent.enabled }}
+---
+apiVersion: openclaw.rocks/v1alpha1
+kind: OpenClawInstance
+metadata:
+  name: {{ include "devteam.agentFullname" (dict "Root" $ "Key" $agentKey) }}
+  namespace: {{ include "devteam.namespace" $ }}
+  labels:
+    {{- include "devteam.labels" $ | nindent 4 }}
+    devteam.io/role: {{ $agentKey | quote }}
+spec:
+  image:
+    repository: {{ $agent.image.repository }}
+    tag: {{ $agent.image.tag | quote }}
+    pullPolicy: IfNotPresent
+
+  config:
+    mergeMode: merge
+    raw:
+      {{- $agent.config.raw | toYaml | nindent 6 }}
+
+  workspace:
+    initialFiles:
+      CLAUDE.md: {{ $agent.workspace.claudeMd | quote }}
+
+  envFrom:
+    - secretRef:
+        name: {{ include "devteam.anthropicSecretName" $ }}
+    - secretRef:
+        name: {{ include "devteam.agentSecretName" (dict "Root" $ "Key" $agentKey) }}
+
+  resources:
+    {{- $agent.resources | toYaml | nindent 4 }}
+
+  storage:
+    {{- $agent.storage | toYaml | nindent 4 }}
+
+  networking:
+    {{- $agent.networking | toYaml | nindent 4 }}
+
+  security:
+    podSecurityContext:
+      runAsNonRoot: true
+      runAsUser: 1000
+      runAsGroup: 1000
+      fsGroup: 1000
+      fsGroupChangePolicy: OnRootMismatch
+    containerSecurityContext:
+      allowPrivilegeEscalation: false
+
+  probes:
+    liveness:
+      enabled: true
+      initialDelaySeconds: 60
+      periodSeconds: 15
+    readiness:
+      enabled: true
+      initialDelaySeconds: 10
+    startup:
+      enabled: true
+      failureThreshold: 60
+
+  runtimeDeps:
+    # Ensure git is available for repo operations
+    pnpm: false
+    python: false
+
+{{- end }}
+{{- end }}

@@ -1,0 +1,32 @@
+apiVersion: v2
+name: devteam
+description: |
+  Deploys a full AI Software Development Team as OpenClaw agent instances managed by the
+  openclaw-operator. Roles: Product Manager, Architect/Tech Lead, Backend Developer, and
+  Frontend Developer. Agents coordinate through a shared Gitea repository deployed in-cluster.
+type: application
+version: 0.1.0
+appVersion: "1.0.0"
+keywords:
+  - ai
+  - agents
+  - openclaw
+  - devteam
+  - kubernetes
+maintainers:
+  - name: openclaw-devteam
+home: https://github.com/openclaw-rocks/k8s-operator
+sources:
+  - https://github.com/openclaw-rocks/k8s-operator
+dependencies:
+  - name: openclaw-operator
+    # Run `helm dep update ./chart` to download. Check latest version at:
+    # https://github.com/openclaw-rocks/k8s-operator/releases
+    version: ">=0.1.0"
+    repository: "oci://ghcr.io/openclaw-rocks/charts"
+    condition: openclaw-operator.enabled
+  - name: gitea
+    # Official Gitea Helm chart — https://dl.gitea.com/charts/
+    version: ">=10.0.0"
+    repository: "https://dl.gitea.com/charts/"
+    condition: gitea.enabled
